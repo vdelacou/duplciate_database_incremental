@@ -53,7 +53,7 @@ export const createGoogleBucketCsvEtlStorageService = (bucket: Bucket, fileName:
       const finalCount = existingData.size;
       const addedCount = finalCount - existingCount;
 
-      logger.info(`CSV data merge statistics (${addedCount} added records :)`, {
+      logger.info(`CSV data merge statistics (${addedCount} added records) for partition ${partitionKey} :`, {
         partition: partitionKey,
         fileName: filePathAndName,
         existingRecords: existingCount,

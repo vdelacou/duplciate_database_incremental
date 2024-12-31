@@ -51,7 +51,7 @@ export const createLocalFileCsvEtlStorageService = (baseDir: string, fileName: s
       const finalCount = existingData.size;
       const addedCount = finalCount - existingCount;
 
-      logger.info(`CSV data merge statistics (${addedCount} added records :)`, {
+      logger.info(`CSV data merge statistics (${addedCount} added records) for partition ${partitionKey} :`, {
         partition: partitionKey,
         fileName: filePath,
         existingRecords: existingCount,

@@ -35,7 +35,7 @@ export const launchConsumerPostgresGoogleStorage = async (logger: Logger): Promi
     const repositoryService = createPostgresRepositoryService({
       pool,
       tableName: 'consumers',
-      createdKey: 'created_at',
+      createdKey: 'account_creation_date',
       updatedKey: 'updated_at',
       logger,
       getCreatedKey,

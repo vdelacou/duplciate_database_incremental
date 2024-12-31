@@ -3,15 +3,22 @@ import type { EtlRepositoryService } from '../types/etlRepositoryService';
 import type { EtlStorageService } from '../types/etlStorageService';
 
 /**
- * Stores partition data and collects any errors
+ * Stores partition data one by one and collects any errors.
  */
 export const storePartitionData = async (partitions: PartitionMap, storageService: EtlStorageService, repositoryService: EtlRepositoryService): Promise<string[]> => {
-  const storageResults = await Promise.all(
-    Array.from(partitions.entries()).map(async ([partitionKey, partitionData]) => {
-      const result = await storageService.addUpdateDataToPartition(partitionKey, repositoryService.getIdKey, partitionData);
-      return result.error?.message;
-    })
-  );
+  const errors: string[] = [];
 
-  return storageResults.filter((error): error is string => error !== undefined);
+  for (const [partitionKey, partitionData] of partitions.entries()) {
+    try {
+      const result = await storageService.addUpdateDataToPartition(partitionKey, repositoryService.getIdKey, partitionData);
+      if (result.error?.message) {
+        errors.push(result.error.message);
+      }
+    } catch (err) {
+      // Optionally handle unexpected errors
+      errors.push(`Error processing partition ${partitionKey}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  return errors;
 };
