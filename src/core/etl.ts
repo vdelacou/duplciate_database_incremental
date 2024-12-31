@@ -1,93 +1,94 @@
 import type { Logger } from '../common/types/observability';
-import { createFail, createSuccessVoid, type Result } from '../common/types/result';
+import { createFail, createSuccess, createSuccessVoid, type Result } from '../common/types/result';
 import type { EtlError } from './types/etlError';
 import type { EtlMetadataService } from './types/etlMetadataService';
 import type { EtlRepositoryService } from './types/etlRepositoryService';
 import type { EtlStorageService } from './types/etlStorageService';
-import type { SupportedDataTypes } from './types/supportedDataTypes';
-import { getPartitionRange } from './utils/partition';
+import { fetchNewData } from './utils/fetch-new-data';
+import { getLastProcessedKey } from './utils/get-last-processed-key';
+import { organizeDataIntoPartitions } from './utils/organize-data-into-partitions';
+import { storePartitionData } from './utils/store-partition-data';
 
-type Row<T extends string, U extends string> = {
-  partition: { [K in T]: string };
-  rowId: { [K in U]: string };
-  data: Record<string, SupportedDataTypes>; // Additional dynamic fields
-};
-
-export type EtlConfig = {
-  partitionField: string;
-  rowIdField: string;
-  partitionIntervalMinutes: number;
-};
-
-type EtlInput<T extends Row<EtlConfig['partitionField'], EtlConfig['rowIdField']>> = {
+type EtlDependencies = {
   inject: {
-    config: EtlConfig;
     metadataService: EtlMetadataService;
-    repositoryService: EtlRepositoryService<T['data']>;
-    storageService: EtlStorageService<T['data']>;
+    repositoryService: EtlRepositoryService;
+    storageService: EtlStorageService;
     logger: Logger;
   };
 };
 
-export const etlHandler = async <T extends Row<EtlConfig['partitionField'], EtlConfig['rowIdField']>>(input: EtlInput<T>): Promise<Result<void, EtlError>> => {
-  const { config, metadataService, repositoryService, storageService, logger } = input.inject;
+export type PartitionData = Map<string, Record<string, unknown>>;
+export type PartitionMap = Map<string, PartitionData>;
 
-  // Read the last processed timestamp from the metadata service
-  const { data: lastProcessedTimestamp, error: readLastProcessedTimestampError } = await metadataService.readLastProcessedTimestamp();
-  if (readLastProcessedTimestampError) return createFail(readLastProcessedTimestampError);
-  logger.info(`Last processed timestamp: ${lastProcessedTimestamp}`);
+type KeyType = 'created' | 'updated';
 
-  // Fetch rows from the repository service
-  const { data: rows, error: fetchByBatchError } = await repositoryService.fetchByBatch(lastProcessedTimestamp);
-  if (fetchByBatchError) return createFail(fetchByBatchError);
-  logger.info(`Fetched ${rows.length} rows`);
+/**
+ * Processes a batch of records (either created or updated)
+ */
+const processBatch = async (dependencies: EtlDependencies, keyType: KeyType, lastProcessedKey: string): Promise<Result<string | void, EtlError>> => {
+  const { repositoryService, storageService, logger } = dependencies.inject;
 
-  // If no rows are fetched, return success
-  if (rows.length === 0) {
-    logger.info('No rows fetched, skipping ETL');
+  // 1. Fetch data
+  const dataResult = await fetchNewData(repositoryService, lastProcessedKey, keyType, logger);
+  if (dataResult.error) {
+    return createFail(dataResult.error);
+  }
+
+  // 2. Early return if no new data
+  if (dataResult.data.length === 0) {
+    logger.info(`No new ${keyType} records to process`);
     return createSuccessVoid();
   }
 
-  // Process each row and partition the data
-  const partitions = new Map<string, Map<string, T['data']>>();
-  let latestTimestamp = lastProcessedTimestamp;
-  for (const row of rows) {
-    const partitionTimestamp = row[config.partitionField] as unknown as string;
+  // 3. Organize data into partitions
+  const { partitions, latestKey } = organizeDataIntoPartitions(dataResult.data, repositoryService, lastProcessedKey);
 
-    const { partitionStart, partitionEnd } = getPartitionRange(partitionTimestamp, config.partitionIntervalMinutes);
-    const partitionKey = `${partitionStart}_${partitionEnd}`;
-
-    if (!partitions.has(partitionKey)) {
-      partitions.set(partitionKey, new Map());
-    }
-
-    const partitionFound = partitions.get(partitionKey);
-    if (partitionFound) {
-      const id = row[config.rowIdField] as unknown as string;
-      partitionFound.set(id, row);
-    }
-
-    if (!latestTimestamp || new Date(partitionTimestamp) > new Date(latestTimestamp)) {
-      latestTimestamp = partitionTimestamp;
-    }
+  // 4. Store partition data
+  const errors = await storePartitionData(partitions, storageService, repositoryService);
+  if (errors.length > 0) {
+    return createFail({
+      message: `Failed to store some ${keyType} partitions`,
+      details: errors,
+    });
   }
 
-  // Add or replace to the storage service the data in the partition using the id field as the key
-  const addDataToPartitionResults = await Promise.all(
-    Array.from(partitions.entries()).map(async ([partitionKey, partitionData]) => {
-      const result = await storageService.addUpdateDataToPartition(partitionKey, config.partitionField, partitionData);
-      return { partitionKey, result };
-    })
-  );
+  return createSuccess(latestKey);
+};
 
-  // If there are errors, return an error
-  const errorMessages = addDataToPartitionResults.map(({ result }) => ({ error: result.error?.message })).flatMap(({ error }) => (error ? [error] : []));
-  if (errorMessages.length > 0) {
-    return createFail({ message: 'Failed to store some partitions', details: errorMessages });
+/**
+ * Main ETL handler that orchestrates the extract, transform, and load process
+ * First processes created records, then processes updated records
+ */
+export const etlHandler = async (dependencies: EtlDependencies): Promise<Result<void, EtlError>> => {
+  const { metadataService, logger } = dependencies.inject;
+
+  // Process created records
+  logger.info('Starting to process created records');
+  const createdKeyResult = await getLastProcessedKey(metadataService, 'created', logger);
+  if (createdKeyResult.error) return createFail(createdKeyResult.error);
+
+  const createResult = await processBatch(dependencies, 'created', createdKeyResult.data);
+  if (createResult.error) return createFail(createResult.error);
+
+  if (createResult.data) {
+    const writeResult = await metadataService.writeLastCreatedProcessedKey(createResult.data);
+    if (writeResult.error) return createFail(writeResult.error);
   }
 
-  // Write the latest timestamp to the metadata service
-  await metadataService.writeLastProcessedTimestamp(latestTimestamp);
+  // Process updated records
+  logger.info('Starting to process updated records');
+  const updatedKeyResult = await getLastProcessedKey(metadataService, 'updated', logger);
+  if (updatedKeyResult.error) return createFail(updatedKeyResult.error);
 
+  const updateResult = await processBatch(dependencies, 'updated', updatedKeyResult.data);
+  if (updateResult.error) return createFail(updateResult.error);
+
+  if (updateResult.data) {
+    const writeResult = await metadataService.writeLastUpdatedProcessedKey(updateResult.data);
+    if (writeResult.error) return createFail(writeResult.error);
+  }
+
+  logger.info('ETL process completed successfully');
   return createSuccessVoid();
 };

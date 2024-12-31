@@ -1,7 +1,7 @@
 import { LoggingWinston } from '@google-cloud/logging-winston';
 import { serve } from 'bun';
 import { createLogger, format } from 'winston';
-import { launchConsumerPostgresGoogleStorage } from './consumer_postgres_google_storage';
+import { launchConsumerPostgresGoogleStorage } from './apps/consumer_postgres_google_storage';
 
 // Initialize logging
 const logger = createLogger({

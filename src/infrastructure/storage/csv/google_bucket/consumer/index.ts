@@ -3,43 +3,63 @@ import Papa from 'papaparse';
 import type { Logger } from '../../../../../common/types/observability';
 import { type Result, createFail, createSuccessVoid } from '../../../../../common/types/result';
 import { getErrorMessage } from '../../../../../common/utils/error';
-import type { Consumer } from '../../../../../consumer_postgres_google_storage';
 import { type EtlError } from '../../../../../core/types/etlError';
 import { type EtlStorageService } from '../../../../../core/types/etlStorageService';
 
 // Factory function
-export const createGoogleBucketCsvConsumerEtlStorageService = (bucket: Bucket, logger: Logger): EtlStorageService<Consumer> => ({
-  addUpdateDataToPartition: async (partitionKey: string, idFieldName: string, data: Map<string, Consumer>): Promise<Result<void, EtlError>> => {
+export const createGoogleBucketCsvEtlStorageService = (bucket: Bucket, fileName: string, logger: Logger): EtlStorageService => ({
+  addUpdateDataToPartition: async (
+    partitionKey: string,
+    getIdKey: (row: Record<string, unknown>) => string,
+    data: Map<string, Record<string, unknown>>
+  ): Promise<Result<void, EtlError>> => {
     try {
-      const filePathAndName = `${partitionKey}_consumers.csv`;
+      const filePathAndName = `${partitionKey}_${fileName}.csv`;
       const file = bucket.file(filePathAndName);
 
-      const existingData: Map<string, Consumer> = new Map();
+      const existingData: Map<string, Record<string, unknown>> = new Map();
 
       // Check if file exists and load existing data
       const [exists] = await file.exists();
       if (exists) {
         const [contents] = await file.download();
-        const parseResult = Papa.parse<Consumer>(contents.toString(), {
+        const parseResult = Papa.parse<Record<string, unknown>>(contents.toString(), {
           header: true,
           skipEmptyLines: true,
           dynamicTyping: true,
         });
 
         if (parseResult.errors.length > 0) {
-          throw new Error(`CSV parsing errors: ${JSON.stringify(parseResult.errors)}`);
+          return createFail({
+            message: 'CSV parsing errors',
+            details: parseResult.errors.map((error) => error.message),
+          });
         }
-        parseResult.data.forEach((row: Consumer) => {
-          const id = row[idFieldName as keyof Consumer] as string;
+
+        parseResult.data.forEach((row) => {
+          const id = getIdKey(row);
           existingData.set(id, row);
         });
       }
 
-      logger.info(`Saving ${data.size - existingData.size} new consumers for partition ${partitionKey}`);
+      const existingCount = existingData.size;
+      const newDataCount = data.size;
 
       // Merge new data with existing data
       data.forEach((value, key) => {
         existingData.set(key, value);
+      });
+
+      const finalCount = existingData.size;
+      const addedCount = finalCount - existingCount;
+
+      logger.info(`CSV data merge statistics (${addedCount} added records :)`, {
+        partition: partitionKey,
+        fileName: filePathAndName,
+        existingRecords: existingCount,
+        newRecords: newDataCount,
+        addedRecords: addedCount,
+        finalRecordCount: finalCount,
       });
 
       // Convert data to CSV using Papaparse
