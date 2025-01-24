@@ -1,78 +1,148 @@
-# duplciate_database_incremental
+# Database ETL Pipeline
 
-To install dependencies:
+A high-performance ETL (Extract, Transform, Load) pipeline built with Bun.js that incrementally processes data from PostgreSQL and writes it to Google Cloud Storage in CSV format.
 
+## Features
+
+- 🚀 High-performance ETL using Bun.js runtime
+- 📊 Incremental data processing with timestamp-based partitioning
+- 🔄 Handles both new records (created) and updated records
+- 📁 Writes data to Google Cloud Storage in CSV format
+- 🔍 Robust error handling and logging
+- 🎯 Support for multiple data types (consumers, purchases)
+- ⏱️ Partition-based processing for efficient data handling
+
+## Prerequisites
+
+- [Bun](https://bun.sh) v1.1.38 or higher
+- PostgreSQL database
+- Google Cloud Storage bucket
+- Google Cloud service account with appropriate permissions
+
+## Installation
+
+1. Clone the repository:
+```bash
+git clone <repository-url>
+cd <project-directory>
+```
+
+2. Install dependencies:
 ```bash
 bun install
 ```
 
-To run:
+3. Configure environment variables:
+```bash
+# Database configuration
+DB_HOST=your-db-host
+DB_NAME=your-db-name
+DB_PASSWORD=your-db-password
+
+# Google Cloud configuration
+GOOGLE_CLOUD_PROJECT=oa-apmena-spacexpoc-ap-np-id
+GOOGLE_CLOUD_BUCKET=your-bucket-name
+```
+
+## Usage
+
+The application exposes two HTTP endpoints for processing different data types:
+
+### Process Consumer Data
+```bash
+curl -X POST \
+   https://duplicate-database-to-csv-258001588416.asia-southeast1.run.app/consumers \
+  -H "Authorization: Bearer $(gcloud auth print-identity-token)"
+```
+
+### Process Purchase Data
+```bash
+curl -X POST \
+  https://duplicate-database-to-csv-258001588416.asia-southeast1.run.app/purchases \
+  -H "Authorization: Bearer $(gcloud auth print-identity-token)"
+```
+
+## Architecture
+
+The ETL pipeline follows a modular architecture with clear separation of concerns:
+
+- **Core Logic** (`src/core/`): Contains the main ETL processing logic
+- **Infrastructure** (`src/infrastructure/`): Implements storage, repository, and metadata services
+- **Apps** (`src/apps/`): Contains specific implementations for different data types
+
+### Data Flow
+
+1. **Extract**: Data is read from PostgreSQL using timestamp-based incremental loading
+2. **Transform**: Data is organized into partitions based on timestamps
+3. **Load**: Processed data is written to Google Cloud Storage in CSV format
+4. **Metadata**: Last processed timestamps are tracked for incremental processing
+
+## Deployment
+
+### Build Docker Image
 
 ```bash
-bun run index.ts
-```
-
-This project was created using `bun init` in bun v1.1.38. [Bun](https://bun.sh) is a fast all-in-one JavaScript runtime.
-
-This project is a simple ETL pipeline that reads data from a source database, processes it, and writes it to a target database or storage service in csv or parquet format.
-
-The project is designed to be run as a cron job or a scheduled task.
-
-For your source dabase your need to select a column that will be used to partition the data. This column should be a date column.
-You also need to give the name of the column that will be used to identify the row.
-
-The script will read the last processed timestamp from the metadata service. If the timestamp is not found, it will start processing from the beginning of the data.
-This script will write the last processed timestamp to the metadata service after the process is complete.
-This script will partition the data by the partition field and process each partition in parallel.
-This script will write the data to the target database or storage service in csv or parquet format.
-This script will use the `etlHandler` function to process the data.
-This script will use the `etlMetadataService` to read and write the last processed timestamp.
-This script will use the `etlRepositoryService` to fetch the data from the source database.
-This script will use the `etlStorageService` to write the data to the target database or storage service.
-This script will use the `etlLogger` to log the data to the console.
-This script will use the `etlConfig` to configure the script.
-
-The partition date should be a date column and it should be a created date column. It cannot be a date that will move other time. if not the partition will not work.
-A update date column will not work as a partition date. But it's needed to update the data in the target database or storage service.
-
-You can define your partition size by giving the number of minutes. Do not change it, or you will have to delete all the data in the target database or storage service and rerun the script.
-At each run, you can define the batch size of data to be processed.
-
-The repository service will fetch the earlist partition date and the latest partition date.
-
-
-For your target database or storage service, you need to define a `write` method that will write the data to the target database or storage service.
-For your source database, you need to define a `fetchByBatch` method that returns a list of rows to be processed.
-
-# TODO
-
-- [ ] After finish the new created time stamp, also run the script with updated time stamp and update the data in the target database or storage service.
-- [ ] Add a config to refresh all. Start from the beginning, delete all the data in the target database or storage service and rerun the script.
-- [ ] If database has a soft delete, use the `deleted_at` column to filter the data. If not, download the primary key and use it to filter and delete the data time to time.
-
-
-# How to deploy
-
-```
-gcloud config set project oa-apmena-spacexpoc-ap-np
-gcloud auth application-default set-quota-project oa-apmena-spacexpoc-ap-np
-```
-
-
-```
 docker build --pull -t duplicate-database-to-csv:latest .
 docker tag duplicate-database-to-csv:latest gcr.io/oa-apmena-spacexpoc-ap-np/duplicate-database-to-csv:latest
 docker push gcr.io/oa-apmena-spacexpoc-ap-np/duplicate-database-to-csv:latest
 ```
 
+### Deploy to Cloud Run
 
+```bash
+gcloud run services update duplicate-database-to-csv \
+  --region asia-southeast1 \
+  --image gcr.io/oa-apmena-spacexpoc-ap-np/duplicate-database-to-csv:latest
+```
+
+## Development
+
+### Project Structure
 
 ```
-gcloud run services update duplicate-database-to-csv --region asia-southeast1 --image gcr.io/oa-apmena-spacexpoc-ap-np/duplicate-database-to-csv:latest
+src/
+├── apps/                    # Application-specific implementations
+├── core/                    # Core ETL logic
+├── infrastructure/          # External service implementations
+└── common/                 # Shared utilities and types
 ```
 
+### Running Locally
+
+```bash
+bun run src/index.ts
 ```
-curl -X POST \
-  https://duplicate-database-to-csv-258001588416.asia-southeast1.run.app \
-  -H "Authorization: Bearer $(gcloud auth print-identity-token)"
+
+### Testing
+
+```bash
+bun test
 ```
+
+## Configuration
+
+### Partition Settings
+
+- Consumer data: 7-day partitions
+- Purchase data: 7-day partitions
+
+Partition sizes can be configured in the respective app configuration files.
+
+### Database Configuration
+
+The application supports the following PostgreSQL settings:
+- Connection pooling
+- SSL support (configurable)
+- Timestamp handling in native format
+
+## Contributing
+
+1. Fork the repository
+2. Create your feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add some amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
+## License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
