@@ -77,17 +77,17 @@ export const etlHandler = async (dependencies: EtlDependencies): Promise<Result<
   }
 
   // Process updated records
-  logger.info('Starting to process updated records');
-  const updatedKeyResult = await getLastProcessedKey(metadataService, 'updated', logger);
-  if (updatedKeyResult.error) return createFail(updatedKeyResult.error);
+  // logger.info('Starting to process updated records');
+  // const updatedKeyResult = await getLastProcessedKey(metadataService, 'updated', logger);
+  // if (updatedKeyResult.error) return createFail(updatedKeyResult.error);
 
-  const updateResult = await processBatch(dependencies, 'updated', updatedKeyResult.data);
-  if (updateResult.error) return createFail(updateResult.error);
+  // const updateResult = await processBatch(dependencies, 'updated', updatedKeyResult.data);
+  // if (updateResult.error) return createFail(updateResult.error);
 
-  if (updateResult.data) {
-    const writeResult = await metadataService.writeLastUpdatedProcessedKey(updateResult.data);
-    if (writeResult.error) return createFail(writeResult.error);
-  }
+  // if (updateResult.data) {
+  //   const writeResult = await metadataService.writeLastUpdatedProcessedKey(updateResult.data);
+  //   if (writeResult.error) return createFail(writeResult.error);
+  // }
 
   logger.info('ETL process completed successfully');
   return createSuccessVoid();

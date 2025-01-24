@@ -1,49 +1,27 @@
-import { Storage } from '@google-cloud/storage';
-
-import { Pool, types } from 'pg';
+import type { Bucket } from '@google-cloud/storage';
+import { Pool } from 'pg';
 import { type Logger } from 'winston';
 import { etlHandler } from '../core/etl';
 import { createGoogleBucketEtlMetadataService } from '../infrastructure/metadata/google_bucket';
 import { createPostgresRepositoryService } from '../infrastructure/repository/postgress';
-import { createGoogleBucketCsvEtlStorageService } from '../infrastructure/storage/csv/google_bucket/consumer';
+import { createGoogleBucketCsvEtlStorageService } from '../infrastructure/storage/csv/google_bucket';
 import { getCreatedKey, getIdKey, getPartitionRange, isKeyGreaterThan } from './consumer';
 
-// Initialize Cloud Storage
-const storage = new Storage();
-const bucket = storage.bucket('oa-apmena-spacexpoc-ap-np-csv-output-bucket'); // make this configurable via env variable
-
-// Configure PostgreSQL to return TIMESTAMP and TIMESTAMPTZ as strings
-const TIMESTAMPTZ_OID = 1184; // OID for TIMESTAMPTZ
-const TIMESTAMP_OID = 1114; // OID for TIMESTAMP
-
-types.setTypeParser(TIMESTAMPTZ_OID, (val) => val); // Return value as-is (string)
-types.setTypeParser(TIMESTAMP_OID, (val) => val); // Return value as-is (string)
-
-// PostgreSQL connection pool
-const pool = new Pool({
-  host: process.env.DB_HOST,
-  database: process.env.DB_NAME,
-  password: process.env.DB_PASSWORD,
-  user: 'myuser',
-  port: 5432,
-  ssl: false, // Change to true for production
-});
-
-export const launchConsumerPostgresGoogleStorage = async (logger: Logger): Promise<void> => {
+export const launchConsumerPostgresGoogleStorage = async (pool: Pool, bucket: Bucket, logger: Logger): Promise<void> => {
   try {
     const metadataService = createGoogleBucketEtlMetadataService(bucket, 'metadata-consumers', logger);
     const repositoryService = createPostgresRepositoryService({
       pool,
       tableName: 'consumers',
       createdKey: 'account_creation_date',
-      updatedKey: 'updated_at',
+      updatedKey: 'last_updated_date',
       logger,
       getCreatedKey,
       getIdKey,
       getPartitionRange,
       isKeyGreaterThan,
     });
-    const storageService = createGoogleBucketCsvEtlStorageService(bucket, 'consumers', logger);
+    const storageService = createGoogleBucketCsvEtlStorageService(bucket, 'consumers', 'consumers', logger);
 
     // launch the etl
     const result = await etlHandler({ inject: { metadataService, repositoryService, storageService, logger } });
@@ -58,11 +36,3 @@ export const launchConsumerPostgresGoogleStorage = async (logger: Logger): Promi
     });
   }
 };
-
-/**
- * Cleanup resources on process termination.
- */
-process.on('SIGTERM', async () => {
-  await pool.end();
-  process.exit(0);
-});

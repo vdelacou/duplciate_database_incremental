@@ -1,29 +1,27 @@
-import { Bucket } from '@google-cloud/storage';
+import { write } from 'bun';
 import Papa from 'papaparse';
-import type { Logger } from '../../../../../common/types/observability';
-import { type Result, createFail, createSuccessVoid } from '../../../../../common/types/result';
-import { getErrorMessage } from '../../../../../common/utils/error';
-import { type EtlError } from '../../../../../core/types/etlError';
-import { type EtlStorageService } from '../../../../../core/types/etlStorageService';
+import type { Logger } from 'winston';
+import { type Result, createFail, createSuccessVoid } from '../../../../common/types/result';
+import { getErrorMessage } from '../../../../common/utils/error';
+import type { EtlError } from '../../../../core/types/etlError';
+import type { EtlStorageService } from '../../../../core/types/etlStorageService';
 
 // Factory function
-export const createGoogleBucketCsvEtlStorageService = (bucket: Bucket, fileName: string, logger: Logger): EtlStorageService => ({
+export const createLocalFileCsvEtlStorageService = (baseDir: string, fileName: string, logger: Logger): EtlStorageService => ({
   addUpdateDataToPartition: async (
     partitionKey: string,
     getIdKey: (row: Record<string, unknown>) => string,
     data: Map<string, Record<string, unknown>>
   ): Promise<Result<void, EtlError>> => {
     try {
-      const filePathAndName = `${partitionKey}_${fileName}.csv`;
-      const file = bucket.file(filePathAndName);
-
+      const filePath = `${baseDir}/${partitionKey}_${fileName}.csv`;
+      const file = Bun.file(filePath);
       const existingData: Map<string, Record<string, unknown>> = new Map();
 
       // Check if file exists and load existing data
-      const [exists] = await file.exists();
-      if (exists) {
-        const [contents] = await file.download();
-        const parseResult = Papa.parse<Record<string, unknown>>(contents.toString(), {
+      if (await file.exists()) {
+        const contents = await file.text();
+        const parseResult = Papa.parse<Record<string, unknown>>(contents, {
           header: true,
           skipEmptyLines: true,
           dynamicTyping: true,
@@ -55,7 +53,7 @@ export const createGoogleBucketCsvEtlStorageService = (bucket: Bucket, fileName:
 
       logger.info(`CSV data merge statistics (${addedCount} added records) for partition ${partitionKey} :`, {
         partition: partitionKey,
-        fileName: filePathAndName,
+        fileName: filePath,
         existingRecords: existingCount,
         newRecords: newDataCount,
         addedRecords: addedCount,
@@ -69,8 +67,8 @@ export const createGoogleBucketCsvEtlStorageService = (bucket: Bucket, fileName:
         newline: '\n',
       });
 
-      // Upload the updated CSV to GCS
-      await file.save(csvString);
+      // Write the updated CSV to the local file system
+      await write(filePath, csvString);
 
       return createSuccessVoid();
     } catch (error) {
